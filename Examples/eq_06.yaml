@@ -1,0 +1,27 @@
+scenario_id: testset01_eq_5_006_test
+
+map:
+  gpkg: E:\Study\ADL_UT\tartu_map\tartu_large.gpkg
+
+actors:
+  ego:
+    approach_lanes: [2409, 2681, 2687]
+    internal_lanes: [2408]
+    exit_lanes: [2422]
+
+  npc_1:
+    approach_lanes: [2413, 2417, 3146]
+    internal_lanes: [3118]
+    exit_lanes: [2453]
+
+conflict:
+  #relative_pos:
+  collision: True
+
+behavior:
+  yield_stop: False
+  yield_type: None
+  wait_time: 0.0
+
+model:
+  collision_model: True

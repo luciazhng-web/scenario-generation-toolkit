@@ -1,0 +1,31 @@
+# parameters with * - align with parameters from autoware_mini
+
+map:
+  gpkg: E:\Study\ADL_UT\tartu_map\tartu_large.gpkg
+
+map_area:                # scope for Tartu city
+  x_min: 26.497916937
+  x_max: 26.865363052
+  y_min: 58.304832320
+  y_max: 58.476131880
+
+search:
+  radius_outer: 20.0      # meters
+  radius_inner: 5.0       # meters
+  min_relation_count: 5   # currently supports most of 4-legged intersections, T-shape intersections (with one-way leg)
+
+geometry:
+  eps_touch: 0.2
+  eps_heading: 1e-3
+
+approach:
+  horizon_length: 100.0   # meters * aligned with local_path_length in autoware_mini
+
+collision:
+  buffer_width: 1.2       # meters
+
+behavior:
+  default_wait_time: 5.0  # s - will be updated in scenario instantiation
+
+logging:
+  level: INFO

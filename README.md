@@ -45,10 +45,11 @@ The scripts are expected to be platform-independent but Linux execution has not 
 <img width="995" height="370" alt="user_input_02" src="https://github.com/user-attachments/assets/fcb29e41-1fe2-4718-a0ce-c46aaa9b621e" />
 
 Then all abstract scenarios (YAML files) will be generated. Next is to generate logical scenarios with **ScenInstantiation.py**.
+
 **Step 5:** Update the YAML file name in the **cfg = load_yaml()** in **main()** (line 289).
 <img width="1172" height="335" alt="user_input_03" src="https://github.com/user-attachments/assets/5b1355bf-6377-413f-be9f-2458022d659f" />
 (This user experience can be further improved, which will be left as future work)
 
-Step 6: Run _ScenInstantiation.py_ to generate corresonding GeoJSON file for each YAML file.
+**Step 6:** Run _ScenInstantiation.py_ to generate corresonding GeoJSON file for each YAML file.
 
 GeoJSON files are the logical scenarios, which will be used to generate concrete scenarios in Autoware Mini.

@@ -2,10 +2,12 @@ import math
 import yaml
 import numpy as np
 import geopandas as gpd
+import re
 from pathlib import Path
 from shapely.geometry import Point
 from collections import defaultdict
 from pyproj import Transformer
+
 
 # Constants
 TURN_STRAIGHT = 0
@@ -622,12 +624,44 @@ def compute_relative_positions(pairs):
 
     return results
 
+# >>> ADDED: user selects only one ego entry lane from all detected entry lanes
+def select_ego_entry_lane(pairs):
+    entry_lane_ids = sorted({
+        int(p["entry"]["upstream_laneid"])
+        for p in pairs
+    })
+
+    if not entry_lane_ids:
+        raise RuntimeError("No entry lane IDs found from entry-exit pairs.")
+
+    print("\nAvailable ego entry lane IDs:")
+    for i, lane_id in enumerate(entry_lane_ids, start=1):
+        print(f"  [{i}] lane_id = {lane_id}")
+
+    while True:
+        s = input("\nPlease select ego entry lane ID: ").strip()
+
+        try:
+            selected = int(s)
+        except ValueError:
+            print("Invalid input. Please enter a valid lane ID.")
+            continue
+
+        if selected not in entry_lane_ids:
+            print(f"Lane ID {selected} is not in available entry lanes.")
+            continue
+
+        print(f"[INFO] Selected ego entry lane: {selected}")
+        return selected
+
 def build_collision_matrix(
     pairs,
     rel_pos,
     lanes,
     stoplines,
-    cfg
+    cfg,
+    # >>> ADDED: restrict scenarios to selected ego entry lane
+    ego_entry_lane_filter=None
 ):
     scenarios = []
     sid = 0
@@ -656,6 +690,12 @@ def build_collision_matrix(
 
         # ---------- Ego approach / exit ----------
         ego_entry_lane = ego["entry"]["upstream_laneid"]
+
+        # >>> ADDED: only keep scenarios with selected ego entry lane
+        if ego_entry_lane_filter is not None:
+            if int(ego_entry_lane) != int(ego_entry_lane_filter):
+                continue
+
         ego_approach = get_approach(ego_entry_lane)
         ego_exit_lane = ego["exit"]["downstream_laneid"]
 
@@ -677,6 +717,10 @@ def build_collision_matrix(
                 lanes
             )
 
+            # >>> ADDED: only output conflict scenarios
+            if not conflict:
+                continue
+
             # ---------- NPC behavior ----------
             npc_behavior = classify_npc_behavior(
                 ego_approach_lane=ego["entry"]["upstream_laneid"],
@@ -693,8 +737,6 @@ def build_collision_matrix(
 
             # ---------- Scenario ----------
             scenarios.append({
-                "scenario_id": f"SCN_{ego_rid}_{npc_rid}_{sid}",
-
                 "ego": {
                     **ego,
                     "approach_lanes": ego_approach,
@@ -715,10 +757,11 @@ def build_collision_matrix(
             sid += 1
 
     print(f"[INFO] Approach cache size: {len(approach_cache)} lanes cached")
+    print(f"[INFO] Conflict scenarios generated: {len(scenarios)}")
 
     return scenarios
 
-def normalize_scenario(raw_scn):
+def normalize_scenario(raw_scn, scenario_id, map_gpkg):
     ego = raw_scn["ego"]
     npc = raw_scn["npc"]
 
@@ -726,36 +769,107 @@ def normalize_scenario(raw_scn):
     npc_approach = [int(l.name) for l in npc["approach_lanes"]]
 
     return {
-        "scenario_id": raw_scn["scenario_id"],
+        "scenario_id": scenario_id,
 
-        "ego": {
-            "approach_lanes": ego_approach,
-            "internal_lanes": ego["internal_lanes"],
-            "exit_lane": ego["exit_lane"],
-            "turn_direction": ego["turn_direction"]
+        "map": {
+            "gpkg": str(map_gpkg)
         },
 
-        "npc": {
-            "approach_lanes": npc_approach,
-            "internal_lanes": npc["internal_lanes"],
-            "exit_lane": npc["exit_lane"],
-            "turn_direction": npc["turn_direction"]
+        "actors":{
+            "ego": {
+                "approach_lanes": ego_approach,
+                "internal_lanes": ego["internal_lanes"],
+                "exit_lanes": [int(ego["exit_lane"])]
+            },
+
+            "npc": {
+                "approach_lanes": npc_approach,
+                "internal_lanes": npc["internal_lanes"],
+                "exit_lanes": [int(npc["exit_lane"])]
+            }
         },
 
-        "interaction": {
+        "conflict": {
             "relative_pos": raw_scn["relative_pos"],
-            "conflict": raw_scn["conflict"]
+            "collision": raw_scn["conflict"]
         },
 
         "behavior": {
             "yield_stop": raw_scn["npc_behavior"]["yield_stop"],
-            "yield_type": raw_scn["npc_behavior"]["yield_type"],
-            "wait_time": raw_scn["npc_behavior"]["wait_time"]
+            "yield_type": raw_scn["npc_behavior"]["yield_type"]
+        },
+
+        # ADDED - defult
+        "model": {
+            "collision_model": True
         }
     }
 
-def normalize_scenarios(raw_scenarios):
-    return [normalize_scenario(s) for s in raw_scenarios]
+# >>> MODIFIED: now scenario_id depends on output folder name + numeric index
+def normalize_scenarios(raw_scenarios, output_folder, map_gpkg):
+    output_dir = Path(output_folder)
+    prefix = sanitize_folder_name(output_dir.name)
+
+    normalized = []
+    for idx, raw_scn in enumerate(raw_scenarios, start=1):
+        scenario_id = f"{prefix}_{idx:03d}_test"
+        normalized.append(
+            normalize_scenario(
+                raw_scn=raw_scn,
+                scenario_id=scenario_id,
+                map_gpkg=map_gpkg
+            )
+        )
+
+    return normalized
+
+
+# >>> ADDED: safe file/folder prefix
+def sanitize_folder_name(name):
+    name = name.strip()
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", name)
+    return name
+
+# >>> ADDED: custom YAML dumper to match expected output style
+class ScenarioYamlDumper(yaml.SafeDumper):
+    pass
+
+
+# >>> ADDED: dump lists as inline style, e.g. [2409, 2681, 2687]
+def represent_list_inline(dumper, data):
+    return dumper.represent_sequence(
+        "tag:yaml.org,2002:seq",
+        data,
+        flow_style=True
+    )
+ScenarioYamlDumper.add_representer(list, represent_list_inline)
+
+# >>> ADDED: real YAML file generation
+def write_scenarios_to_yaml(scenarios, output_folder):
+    output_dir = Path(output_folder)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    prefix = sanitize_folder_name(output_dir.name)
+
+    yaml_paths = []
+
+    for idx, scn in enumerate(scenarios, start=1):
+        file_name = f"{prefix}_{idx:03d}_test.yaml"
+        out_path = output_dir / file_name
+
+        with open(out_path, "w", encoding="utf-8") as f:
+            yaml.dump(
+                scn,
+                f,
+                Dumper=ScenarioYamlDumper,
+                sort_keys=False,
+                allow_unicode=True
+            )
+
+        yaml_paths.append(out_path)
+
+    print(f"[INFO] {len(yaml_paths)} YAML files written to: {output_dir}")
+    return yaml_paths
 
 # ================================
 # Obtain user input
@@ -880,12 +994,23 @@ class CollisionMatrixPipeline:
         )
         print(f"total {len(pairs)} pairs found for intersection scenarios")
 
+        # >>> ADDED: select one ego entry lane instead of full-covering all entries
+        ego_entry_lane = select_ego_entry_lane(pairs)
+
         # Step 6 - Relative Positions
         rel_pos = compute_relative_positions(pairs)
         print(f'relative position: {rel_pos}')
 
         # Step 7 - Scenario Instances
-        scenarios = build_collision_matrix(pairs, rel_pos, self.lanes, self.stoplines, self.cfg)
+        scenarios = build_collision_matrix(
+            pairs,
+            rel_pos,
+            self.lanes,
+            self.stoplines,
+            self.cfg,
+            # >>> ADDED
+            ego_entry_lane_filter=ego_entry_lane
+        )
 
         return scenarios
 
@@ -910,6 +1035,14 @@ if __name__ == "__main__":
     # User interaction
     lat, lon, outer_r, inner_r = get_user_input()
 
+    # >>> ADDED: user-defined output folder
+    output_folder = input(
+        "\nPlease enter output folder for YAML files:\n> "
+    ).strip()
+
+    if output_folder == "":
+        raise ValueError("Output folder cannot be empty.")
+
     # Run
     raw_scenarios = pipeline.run(
         lat=lat,
@@ -918,6 +1051,16 @@ if __name__ == "__main__":
         radius_inner=inner_r
     )
 
-    scenarios = normalize_scenarios(raw_scenarios)
+    scenarios = normalize_scenarios(
+        raw_scenarios=raw_scenarios,
+        output_folder=output_folder,
+        map_gpkg=cfg.map_gpkg
+    )
 
     print(f"Total {len(scenarios)} scenario instances generated")
+
+    # >>> ADDED: real YAML file writing
+    write_scenarios_to_yaml(
+        scenarios=scenarios,
+        output_folder=output_folder
+    )
